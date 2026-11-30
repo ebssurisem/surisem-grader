@@ -28,6 +28,11 @@ button:disabled{opacity:.4}
 #camView .cmid{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
 #frame{position:relative}
 #frame video,#frame canvas{position:absolute;inset:0;width:100%;height:100%}
+#pickHelp{position:absolute;left:10px;right:10px;bottom:12px;z-index:4;background:rgba(255,255,255,.96);border-radius:16px;padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.35);text-align:center}
+#pickHelp .t{font-size:15px;color:#333;margin-bottom:10px;line-height:1.4}
+#pickHelp .big{width:100%;font-size:18px;font-weight:800;padding:14px;border-radius:12px;background:#7a5340;color:#fff;border:0}
+#pickHelp .rc{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+#pickHelp .rc button{font-size:15px;padding:10px 14px;border-radius:999px;border:1px solid #c9b9ad;background:#fff;color:#5a3a2a;font-weight:700}
 #shotOv{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff;text-align:center;padding:20px;transition:background .25s;pointer-events:auto;z-index:3}
 #shotOv.done{background:rgba(22,163,74,.88)}
 #shotOv.wait{background:rgba(15,23,42,.62);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
@@ -113,7 +118,7 @@ input[type=text]{font:inherit;font-size:16px;padding:10px;border-radius:10px;bor
   </div>
   <div id="camView" class="hide">
     <div class="ctop"><button id="camRound" class="main">1회 ▾</button><button id="autoShot">자동 촬영 켜짐</button><span style="flex:1"></span><button id="multiDone" class="main hide">다 찍었어요 (0)</button><button id="camClose">닫기</button></div>
-    <div class="cmid" id="cmid"><div id="frame"><video id="vid" playsinline muted></video><canvas id="ovL"></canvas><div id="shotOv" class="hide"></div></div></div>
+    <div class="cmid" id="cmid"><div id="frame"><video id="vid" playsinline muted></video><canvas id="ovL"></canvas><div id="shotOv" class="hide"></div><div id="pickHelp" class="hide"></div></div></div>
     <div id="camMsg">교재 한 쪽이 화면에 다 들어오게 비춰 주세요</div>
     <div class="cbot"><button id="shutter" disabled>채점</button></div>
   </div>
@@ -1095,6 +1100,21 @@ var SECORDER = ['본책', '부록', '연습', '곱셈·나눗셈', 'UP', '모의
 function rnum(k){ return parseInt(String(k).replace(/\D/g, ''), 10) || 0; }
 function itemLabel(bk, k){ if (k[0] === 'P') return k.slice(1) + '쪽'; if (k[0] === 'U') return /^BA/.test(bk) ? '평가(암산)' : '평가(주산)'; return rnum(k) + '회'; }
 function curShelf(){ return shelfOf(state.book).shelf; }
+// 최근에 쓴 교재(책장) — 못 찾을 때 한 번에 고르도록
+function recentShelves(){ try { return JSON.parse(localStorage.getItem('g12recent') || '[]'); } catch(e) { return []; } }
+function addRecent(sh){ if (!sh || !SHELF[sh]) return; var r = recentShelves().filter(function(x){ return x !== sh && SHELF[x]; }); r.unshift(sh); try { localStorage.setItem('g12recent', JSON.stringify(r.slice(0, 4))); } catch(e) {} }
+function useShelf(sh){ state.bookOk = true; setBook(SHELF[sh].books[0]); state.sec = null; state.auto = true; state.autoBook = true; state.shelfKeys = SHELF[sh].books.slice(); addRecent(sh); chip(); }
+function openBookPick(){ hidePickHelp(); closeCam(); grid.classList.remove('hide'); showShelves(); $('snapBtn').classList.remove('hide'); $('snapBtn').textContent = '카메라로 돌아가기'; window.scrollTo(0, 0); }
+function hidePickHelp(){ var p = $('pickHelp'); if (p) p.className = 'hide'; }
+// 전체 자동 찾기로 5초 동안 교재를 확실히 못 찾으면 '교재 고르기' 안내(찾으면 저절로 사라짐)
+setInterval(function(){ if (!state.live || $('camView').classList.contains('hide')) return;
+  if (state.autoBook && !state.shelfKeys && !state.bookOk && Date.now() - (state.liveStart || Date.now()) > 5000) showPickHelp(); }, 500);
+function showPickHelp(){ var p = $('pickHelp'); if (!p || p.className !== 'hide') return;
+  var rc = recentShelves().filter(function(x){ return SHELF[x]; }).slice(0, 3);
+  p.innerHTML = '<div class="t">교재를 자동으로 찾기 어려워요.<br>어떤 교재인지 골라 주시면 바로 찾아요.</div><button class="big" id="phBig">교재 고르기</button>' + (rc.length ? '<div class="rc">' + rc.map(function(x){ return '<button data-s="' + x + '">' + x + '</button>'; }).join('') + '</div>' : '');
+  p.className = ''; $('phBig').onclick = openBookPick;
+  Array.prototype.forEach.call(p.querySelectorAll('.rc button'), function(b){ b.onclick = function(){ useShelf(b.dataset.s); hidePickHelp(); camMsg(b.dataset.s + ' 안에서 찾는 중…'); }; });
+}
 function buildRounds(){
   var sh = curShelf(), items = [];
   (SHELF[sh] ? SHELF[sh].books : [state.book]).forEach(function(bk){ BOOKS[bk].order.forEach(function(k){ items.push({ bk: bk, k: k, sec: secOf(bk, k) }); }); });
@@ -1129,7 +1149,7 @@ function setBook(b, keepSec){
     var list = SHELVES.filter(function(s){ return SHELF[s].kind === g[1]; }); if (!list.length) return;
     var h = document.createElement('div'); h.className = 'gh'; h.textContent = g[0]; $('gridB').appendChild(h);
     list.forEach(function(sh){ var b = document.createElement('button'); b.dataset.s = sh; b.textContent = sh.replace(/^(주산|암산) /, '');
-      b.onclick = function(){ setBook(SHELF[sh].books[0]); state.sec = null; state.auto = true; state.autoBook = true; state.shelfKeys = SHELF[sh].books.slice(); chip(); showRounds(); }; $('gridB').appendChild(b); });
+      b.onclick = function(){ setBook(SHELF[sh].books[0]); state.sec = null; state.auto = true; state.autoBook = true; state.shelfKeys = SHELF[sh].books.slice(); addRecent(sh); chip(); showRounds(); }; $('gridB').appendChild(b); });
   });
 })();
 $('backB').onclick = showShelves;
@@ -1246,7 +1266,7 @@ window.addEventListener('resize', fitFrame);
 function openCam(){
   state.frozen = false; state.cells = null; state.liveCells = null;
   $('camView').classList.remove('hide'); document.body.style.overflow = 'hidden';
-  $('camRound').textContent = label() + ' ▾'; AUTO.hist = []; AUTO.since = Date.now(); AUTO.needMove = null; AUTO.doneAt = 0; if ($('shotOv')) $('shotOv').className = 'hide';
+  $('camRound').textContent = label() + ' ▾'; AUTO.hist = []; AUTO.since = Date.now(); AUTO.needMove = null; AUTO.doneAt = 0; if ($('shotOv')) $('shotOv').className = 'hide'; hidePickHelp(); state.liveStart = Date.now(); state.bookOk = !!state.shelfKeys;
   $('shutter').textContent = state.multi ? '찍기' : '채점'; $('multiDone').classList.toggle('hide', !state.multi);
   $('shutter').disabled = true; camMsg('교재 한 쪽이 화면에 다 들어오게 비춰 주세요'); drawOverlay(1, 1, ovL, null); fitFrame();
 }
@@ -1269,7 +1289,9 @@ function loop(){
     state.busy = true;
     analyze(snap, function(res){
       state.busy = false; if (!state.live || $('camView').classList.contains('hide')) return;
-      if (!res.found || !res.cells) { AUTO.needMove = null; state.liveCells = null; drawOverlay(snap.width, snap.height, ovL, null); $('shutter').disabled = true; camMsg('문제 위 띠가 다 보이게 비춰 주세요'); return; }
+      if (!res.found || !res.cells) { AUTO.needMove = null; state.liveCells = null; drawOverlay(snap.width, snap.height, ovL, null); $('shutter').disabled = true; camMsg('문제 위 띠가 다 보이게 비춰 주세요');
+        return; }
+      if (res.auto && res.auto.margin > 6) { state.bookOk = true; hidePickHelp(); if (state.autoBook && !state.shelfKeys) addRecent(curShelf()); }
       state.liveCells = res.cells; if (String(res.round) !== state.round) setRound(res.round);
       $('camRound').textContent = label() + ' ▾';
       drawOverlay(snap.width, snap.height, ovL, res.cells); $('shutter').disabled = false;
@@ -1313,7 +1335,7 @@ function snapGrade(){
   $('snapBtn').classList.remove('hide'); $('snapBtn').textContent = '다시 비추기';
   msg('채점 중…'); window.scrollTo(0, $('stage').offsetTop - 8);
   analyze(cv, function(res){
-    if (!apply(res)) { msg('띠 3줄을 못 찾았어요. "다시 비추기"를 눌러 주세요.'); return; }
+    if (!apply(res)) { if (state.autoBook && !state.shelfKeys) { msg('교재를 찾지 못했어요. 위에서 교재를 고른 뒤 "다시 비추기"를 눌러 주세요.'); grid.classList.remove('hide'); showShelves(); window.scrollTo(0, 0); } else msg('띠 3줄을 못 찾았어요. "다시 비추기"를 눌러 주세요.'); return; }
     msg(''); drawOverlay(); showScore();
   });
 }
@@ -1334,7 +1356,7 @@ function nextPhoto(){
     $('stage').classList.remove('hide'); cv.classList.remove('hide'); state.frozen = true; state.cells = null; drawOverlay();
     msg('채점 중…'); state.photo = cv.toDataURL('image/jpeg', 0.6);
     analyze(cv, function(res){
-      if (!apply(res)) { msg('문제 위 띠를 못 찾았어요. 책을 펴고 다시 찍어 주세요.'); showScore(); return; }
+      if (!apply(res)) { if (state.autoBook && !state.shelfKeys) { msg('교재를 찾지 못했어요. 위에서 교재를 고른 뒤 사진을 다시 골라 주세요.'); grid.classList.remove('hide'); showShelves(); window.scrollTo(0, 0); } else msg('문제 위 띠를 못 찾았어요. 책을 펴고 다시 찍어 주세요.'); showScore(); return; }
       msg(queue.length ? '남은 사진 ' + queue.length + '장' : ''); drawOverlay(); showScore();
     });
   };
