@@ -108,7 +108,8 @@ input[type=text]{font:inherit;font-size:16px;padding:10px;border-radius:10px;bor
   <div id="note" class="hide" style="background:#fff4d6;color:#633806;border-radius:10px;padding:10px 12px;margin:6px 0;font-size:15px"></div>
   <div class="bar">
     <button class="main big" id="liveBtn" style="flex:1 1 100%;width:100%;font-size:22px;padding:18px">📷 자동으로 찾아 채점</button>
-    <button class="big" id="pickBtn" style="flex:1 1 100%;width:100%">📚 교재 골라서 채점</button>
+    <div class="help" style="flex:1 1 100%;margin:0 2px;text-align:center">교재와 급수만 고르면 회차는 카메라가 알아서 찾아요</div>
+    <button class="big" id="pickBtn" style="flex:1 1 100%;width:100%">📚 회차까지 직접 골라서 채점</button>
     <button id="photoBtn" style="flex:1 1 100%;width:100%">🖼 사진 고르기</button>
     <input type="file" id="file" accept="image/*" multiple class="hide">
     <input type="file" id="fileB" accept="image/*" multiple class="hide">
@@ -127,9 +128,10 @@ input[type=text]{font:inherit;font-size:16px;padding:10px;border-radius:10px;bor
     <div id="vbox"><img id="vimg" alt="채점 결과 사진"></div>
     <div class="vbot"><button id="vPrev">◀ 이전</button><button id="vNext">다음 ▶</button></div>
   </div>
+  <div id="pickHelp" class="hide"></div>
   <div id="camView" class="hide">
     <div class="ctop"><button id="camRound" class="main">1회 ▾</button><button id="autoShot">자동 촬영 켜짐</button><span style="flex:1"></span><button id="multiDone" class="main hide">다 찍었어요 (0)</button><button id="camClose">닫기</button></div>
-    <div class="cmid" id="cmid"><div id="frame"><video id="vid" playsinline muted></video><canvas id="ovL"></canvas><div id="shotOv" class="hide"></div><div id="pickHelp" class="hide"></div></div></div>
+    <div class="cmid" id="cmid"><div id="frame"><video id="vid" playsinline muted></video><canvas id="ovL"></canvas><div id="shotOv" class="hide"></div></div></div>
     <div id="camMsg">교재 한 쪽이 화면에 다 들어오게 비춰 주세요</div>
     <div class="cbot"><button id="shutter" disabled>채점</button></div>
   </div>
@@ -1159,6 +1161,8 @@ setInterval(function(){ if (!state.live || state.frozen || $('camView').classLis
 function pickOpen(){ return PK.step && PK.step !== 'ask'; } // 고르는 중에는 자동 촬영을 잠시 멈춤
 function hidePickHelp(){ var p = $('pickHelp'); if (p) { p.className = 'hide'; p.innerHTML = ''; } PK.step = null; }
 function camRestart(){ state.liveStart = Date.now(); AUTO.since = Date.now(); AUTO.hist = []; }
+function camGo(m){ hidePickHelp(); if (!state.live) { startLive(); } else { if ($('camView').classList.contains('hide')) openCam(); camRestart(); } if (m) setTimeout(function(){ camMsg(m); }, 50); }
+function camOpenNow(){ return state.live && !$('camView').classList.contains('hide'); }
 function showPickHelp(){ PK.step = 'ask'; renderPick(); }
 function pkBtn(html, fn, cls, dis){ var b = document.createElement('button'); b.innerHTML = html; if (cls) b.className = cls; if (dis) b.disabled = true; b.onclick = fn; return b; }
 function renderPick(){
@@ -1168,32 +1172,35 @@ function renderPick(){
   function head(t, back){ var h = document.createElement('div'); h.className = 'hd';
     if (back) h.appendChild(pkBtn('← 뒤로', back));
     var b = document.createElement('b'); b.textContent = t; h.appendChild(b);
-    h.appendChild(pkBtn('닫기', function(){ hidePickHelp(); camRestart(); })); card.appendChild(h); }
+    h.appendChild(pkBtn('닫기', function(){ hidePickHelp(); if (camOpenNow()) camRestart(); })); card.appendChild(h); }
   function grid(cls){ var g = document.createElement('div'); g.className = 'g' + (cls ? ' ' + cls : ''); card.appendChild(g); return g; }
   if (PK.step === 'ask') {
-    var t = document.createElement('div'); t.className = 't';
-    t.innerHTML = state.liveCells ? '쪽은 보이는데 아직 찍히지 않았어요.<br>책을 평평하게 두고 움직이지 말아 주세요.' : '5초 동안 교재 쪽을 찾지 못했어요.<br>다시 비추거나, 교재를 직접 골라 주세요.';
+    var t = document.createElement('div'); t.className = 't'; var inShelf = !!state.shelfKeys || !state.auto;
+    t.innerHTML = state.liveCells ? '쪽은 보이는데 아직 찍히지 않았어요.<br>책을 평평하게 두고 움직이지 말아 주세요.' : inShelf ? (state.auto ? curShelf() + '에서 회차를 찾지 못했어요.' : label() + ' 쪽을 찾지 못했어요.') + '<br>다시 비추거나, 회차를 직접 골라 주세요.' : '5초 동안 교재 쪽을 찾지 못했어요.<br>다시 비추거나, 교재를 직접 골라 주세요.';
     card.appendChild(t);
     var two = document.createElement('div'); two.className = 'two'; card.appendChild(two);
     two.appendChild(pkBtn('재시도', function(){ hidePickHelp(); camRestart(); camMsg('교재 한 쪽이 화면에 다 들어오게 비춰 주세요'); }, 'big'));
-    two.appendChild(pkBtn('교재 선택하기', function(){ PK.step = 'series'; renderPick(); }, 'big'));
-    var rc = recentShelves().filter(function(x){ return SHELF[x]; }).slice(0, 3);
-    if (rc.length) { var r = document.createElement('div'); r.className = 'rc'; card.appendChild(r);
-      rc.forEach(function(x){ r.appendChild(pkBtn('최근: ' + x, function(){ useShelf(x); hidePickHelp(); camRestart(); camMsg(x + ' 안에서 찾는 중…'); })); }); }
+    if (inShelf) two.appendChild(pkBtn('회차 선택하기', function(){ PK.shelf = curShelf(); PK.sec = null; PK.step = 'round'; renderPick(); }, 'big'));
+    else two.appendChild(pkBtn('교재 선택하기', function(){ PK.step = 'series'; renderPick(); }, 'big'));
+    if (inShelf) card.appendChild(pkBtn('다른 교재·급수 고르기', function(){ PK.step = 'series'; renderPick(); }, 'ghost'));
     return;
   }
   if (PK.step === 'series') {
-    head('어떤 교재인가요?', function(){ PK.step = 'ask'; renderPick(); });
+    head('어떤 교재인가요?', camOpenNow() ? function(){ PK.step = 'ask'; renderPick(); } : null);
+    var rc = recentShelves().filter(function(x){ return SHELF[x]; }).slice(0, 3);
+    if (rc.length) { var rh = document.createElement('div'); rh.className = 't'; rh.style.cssText = 'text-align:left;font-weight:700;margin:2px 0 6px'; rh.textContent = '최근에 쓴 교재'; card.appendChild(rh);
+      var gr = grid(); rc.forEach(function(x){ gr.appendChild(pkBtn(x, function(){ useShelf(x); camGo(x + ' 안에서 회차 찾는 중…'); }, x === curShelf() && state.shelfKeys ? 'on' : '')); });
+      var rh2 = document.createElement('div'); rh2.className = 't'; rh2.style.cssText = 'text-align:left;font-weight:700;margin:12px 0 6px'; rh2.textContent = '교재 종류'; card.appendChild(rh2); }
     var g = grid('s');
     SERIES.forEach(function(se){ var n = seriesShelves(se.kind).length;
       g.appendChild(pkBtn(se.n + (n ? '' : '<small>준비 중</small>'), function(){ PK.series = se; PK.step = 'level'; renderPick(); }, '', !n)); });
-    card.appendChild(pkBtn('자동으로 찾기 (모든 교재)', function(){ state.auto = true; state.autoBook = true; state.shelfKeys = null; state.bookOk = false; chip(); hidePickHelp(); camRestart(); }, 'ghost'));
+    card.appendChild(pkBtn('모든 교재에서 자동으로 찾기 (느려요)', function(){ state.auto = true; state.autoBook = true; state.shelfKeys = null; state.bookOk = false; chip(); camGo(); }, 'ghost'));
     return;
   }
   if (PK.step === 'level') {
     var se = PK.series; head(se.n + ' · ' + (se.kind === 'step' ? '단계' : '급수') + ' 고르기', function(){ PK.step = 'series'; renderPick(); });
     var g2 = grid();
-    seriesShelves(se.kind).forEach(function(sh){ g2.appendChild(pkBtn(shelfShort(sh), function(){ PK.shelf = sh; PK.sec = null; PK.step = 'round'; renderPick(); }, sh === curShelf() ? 'on' : '')); });
+    seriesShelves(se.kind).forEach(function(sh){ g2.appendChild(pkBtn(shelfShort(sh), function(){ useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); }, sh === curShelf() ? 'on' : '')); });
     return;
   }
   if (PK.step === 'round') {
@@ -1201,15 +1208,15 @@ function renderPick(){
     SHELF[sh].books.forEach(function(bk){ BOOKS[bk].order.forEach(function(k){ items.push({ bk: bk, k: k, sec: secOf(bk, k) }); }); });
     var secs = SECORDER.filter(function(x){ return items.some(function(it){ return it.sec === x; }); });
     if (!PK.sec || secs.indexOf(PK.sec) < 0) PK.sec = secs[0];
-    head(sh + ' · ' + (PK.sec === '본책' ? '쪽' : '회차') + ' 고르기', function(){ PK.step = 'level'; renderPick(); });
+    PK.series = seriesOfShelf(sh) || PK.series; head(sh + ' · ' + (PK.sec === '본책' ? '쪽' : '회차') + ' 고르기', function(){ PK.step = 'level'; renderPick(); });
     if (secs.length > 1) { var tb = document.createElement('div'); tb.className = 'tabs'; card.appendChild(tb);
       secs.forEach(function(x){ tb.appendChild(pkBtn(x === '본책' ? '본책 (쪽)' : x === '부록' ? '부록 (회)' : x, function(){ PK.sec = x; renderPick(); }, x === PK.sec ? 'on' : '')); }); }
     var g3 = grid();
     items.filter(function(it){ return it.sec === PK.sec; }).sort(function(a, b){ return (a.k[0] === 'U') - (b.k[0] === 'U') || rnum(a.k) - rnum(b.k) || (a.bk < b.bk ? -1 : 1); })
       .forEach(function(it){ g3.appendChild(pkBtn(itemLabel(it.bk, it.k), function(){
         setBook(it.bk, true); setRound(it.k); state.auto = false; state.autoBook = false; state.shelfKeys = null; state.bookOk = true; addRecent(sh); chip();
-        $('camRound').textContent = label() + ' ▾'; hidePickHelp(); camRestart(); camMsg(label() + ' · 그대로 비춰 주세요'); }, it.bk === state.book && it.k === state.round ? 'on' : '')); });
-    card.appendChild(pkBtn('회차는 자동으로 찾기 (' + sh + ' 안에서)', function(){ useShelf(sh); hidePickHelp(); camRestart(); camMsg(sh + ' 안에서 찾는 중…'); }, 'ghost'));
+        $('camRound').textContent = label() + ' ▾'; camGo(label() + ' · 그대로 비춰 주세요'); }, it.bk === state.book && it.k === state.round ? 'on' : '')); });
+    card.appendChild(pkBtn('회차는 자동으로 찾기 (' + sh + ' 안에서)', function(){ useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); }, 'ghost'));
   }
 }
 function buildRounds(){
@@ -1350,7 +1357,7 @@ function apply(res){
   return true;
 }
 // ---------- 실시간 카메라 ----------
-$('liveBtn').onclick = function(){ state.multi = false; state.auto = true; state.autoBook = true; state.shelfKeys = null; state.bookOk = false; chip(); grid.classList.add('hide'); if (state.live) openCam(); else startLive(); };
+$('liveBtn').onclick = function(){ state.multi = false; grid.classList.add('hide'); PK.step = 'series'; renderPick(); }; // 교재 → 급수만 고르면 카메라가 회차를 찾음
 $('pickBtn').onclick = function(){ state.pickCam = !window.G12_ARTIFACT; GSER = null; buildGridB(); showShelves(); grid.classList.remove('hide'); grid.scrollIntoView({ block: 'start' }); };
 var ovL = $('ovL');
 function startLive(){
@@ -1381,7 +1388,7 @@ function stopLive(){
 }
 function camMsg(t){ $('camMsg').textContent = t; }
 $('camClose').onclick = function(){ if (state.multi) $('multiDone').onclick(); else stopLive(); };
-$('camRound').onclick = function(){ PK.step = 'series'; renderPick(); }; // 카메라를 켠 채로 교재 고르기
+$('camRound').onclick = function(){ if (state.autoBook && !state.shelfKeys && state.auto) PK.step = 'series'; else { PK.shelf = curShelf(); PK.sec = null; PK.step = 'round'; } renderPick(); }; // 카메라를 켠 채로 교재 고르기
 // 비추는 동안: 정답 숫자만 빠르게 띄움(손글씨는 아직 안 읽음)
 function loop(){
   if (!state.live) return;
