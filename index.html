@@ -1129,14 +1129,14 @@ function afterPick(){ grid.classList.add('hide'); if (state.pickCam) { state.pic
 // ---------- 교재 고르기: 1) 책(급수·단계) → 2) 본책/부록·연습/모의 → 3) 회차·쪽 ----------
 function shelfOf(bk){ var n = (BOOKS[bk] || {}).name || '', m = n.match(/^(\d+단계(UP)?)/);
   if (m) return { shelf: m[1], sec: /부록|단원평가/.test(n) ? '부록' : '본책', kind: 'step' };
-  m = n.match(/^(입문\d)/); if (m) return { shelf: m[1], sec: '본책', kind: 'step' };
+  m = n.match(/^(입문\d)/); if (m) return { shelf: m[1], sec: '본책', kind: 'j' };
   m = n.match(/^(주산|암산) 단급/); if (m) return { shelf: m[1] + ' 단급', sec: null, kind: m[1] === '주산' ? 'j' : 'a' };
   m = n.match(/^(주산|암산) (\d+)급/); if (m) return { shelf: m[1] + ' ' + m[2] + '급', sec: /곱셈·나눗셈/.test(n) ? '곱셈·나눗셈' : /곱셈/.test(n) ? '곱셈' : /\(주산 \d+급 책/.test(n) ? '모의(주산책 뒤)' : null, kind: m[1] === '주산' ? 'j' : 'a' };
   return { shelf: n, sec: null, kind: 'x' }; }
 function secOf(bk, k){ var s = shelfOf(bk).sec; if (s) return s; return k[0] === 'M' ? '모의' : k[0] === 'V' ? 'UP' : k[0] === 'X' ? '곱셈·나눗셈' : '연습'; }
 var SHELF = {}, SHELVES = [];
 BOOKKEYS.forEach(function(bk){ var s = shelfOf(bk); if (!SHELF[s.shelf]) { SHELF[s.shelf] = { kind: s.kind, books: [] }; SHELVES.push(s.shelf); } SHELF[s.shelf].books.push(bk); });
-function shelfKey(n){ var im = n.match(/^입문(\d)/); if (im) return 1900 + (+im[1]); var m = n.match(/(\d+)단계/), g = n.match(/(\d+)급/); if (m) return 2000 + (+m[1]) * 2 + (/UP/.test(n) ? 1 : 0); return (/^암산/.test(n) ? 1000 : 0) + 100 - (g ? +g[1] : 0); }
+function shelfKey(n){ var im = n.match(/^입문(\d)/); if (im) return +im[1]; /* 입문1·2는 주산연습문제집 맨 앞 */ var m = n.match(/(\d+)단계/), g = n.match(/(\d+)급/); if (m) return 2000 + (+m[1]) * 2 + (/UP/.test(n) ? 1 : 0); return (/^암산/.test(n) ? 1000 : 0) + 100 - (g ? +g[1] : 0); }
 SHELVES.sort(function(a, b){ return shelfKey(a) - shelfKey(b); });
 var SECORDER = ['본책', '부록', '연습', '곱셈·나눗셈', 'UP', '모의', '곱셈', '모의(주산책 뒤)'];
 function rnum(k){ return parseInt(String(k).replace(/\D/g, ''), 10) || 0; }
