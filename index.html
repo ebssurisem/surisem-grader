@@ -661,16 +661,20 @@ function makeNet(W) {
   function f32(b64) { var bin = typeof atob === 'function' ? atob(b64) : Buffer.from(b64, 'base64').toString('binary'); var u = new Uint8Array(bin.length); for (var i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return new Float32Array(u.buffer); }
   var L = W.layers.map(function (l) { return { type: l.type, shape: l.shape, w: f32(l.w), b: f32(l.b) }; });
   function conv(inp, H, Wd, C, l) { var k = l.shape[0], O = l.shape[3], oh = H - k + 1, ow = Wd - k + 1, out = new Float32Array(oh * ow * O);
-    for (var y = 0; y < oh; y++) for (var x = 0; x < ow; x++) for (var o = 0; o < O; o++) { var s = l.b[o];
-      for (var ky = 0; ky < k; ky++) for (var kx = 0; kx < k; kx++) { var ib = ((y + ky) * Wd + x + kx) * C, wb = ((ky * k + kx) * C) * O + o; for (var c = 0; c < C; c++) s += inp[ib + c] * l.w[wb + c * O]; }
-      out[(y * ow + x) * O + o] = s > 0 ? s : 0; }
+    var Wt = l.w, bb = l.b, acc = new Float32Array(O);
+    for (var y = 0; y < oh; y++) for (var x = 0; x < ow; x++) { for (var o = 0; o < O; o++) acc[o] = bb[o];
+      for (var ky = 0; ky < k; ky++) for (var kx = 0; kx < k; kx++) { var ib = ((y + ky) * Wd + x + kx) * C, wb = (ky * k + kx) * C * O;
+        for (var c = 0; c < C; c++) { var iv = inp[ib + c]; if (iv === 0) continue; var wc = wb + c * O; for (var o1 = 0; o1 < O; o1++) acc[o1] += iv * Wt[wc + o1]; } }
+      var ob = (y * ow + x) * O; for (var o2 = 0; o2 < O; o2++) out[ob + o2] = acc[o2] > 0 ? acc[o2] : 0; }
     return { d: out, h: oh, w: ow, c: O }; }
   function pool(t) { var oh = t.h >> 1, ow = t.w >> 1, out = new Float32Array(oh * ow * t.c);
     for (var y = 0; y < oh; y++) for (var x = 0; x < ow; x++) for (var c = 0; c < t.c; c++) { var m = -1e9;
       for (var dy = 0; dy < 2; dy++) for (var dx = 0; dx < 2; dx++) { var v = t.d[((2 * y + dy) * t.w + 2 * x + dx) * t.c + c]; if (v > m) m = v; } out[(y * ow + x) * t.c + c] = m; }
     return { d: out, h: oh, w: ow, c: t.c }; }
   function dense(v, l, relu) { var I = l.shape[0], O = l.shape[1], out = new Float32Array(O);
-    for (var o = 0; o < O; o++) { var s = l.b[o]; for (var i = 0; i < I; i++) s += v[i] * l.w[i * O + o]; out[o] = relu && s < 0 ? 0 : s; } return out; }
+    for (var o = 0; o < O; o++) out[o] = l.b[o];
+    for (var i = 0; i < I; i++) { var vi = v[i]; if (vi === 0) continue; var wb = i * O; for (var o2 = 0; o2 < O; o2++) out[o2] += vi * l.w[wb + o2]; }
+    if (relu) for (var o3 = 0; o3 < O; o3++) if (out[o3] < 0) out[o3] = 0; return out; }
   return function (x784) {
     var t = { d: x784, h: 28, w: 28, c: 1 }, v = null;
     for (var i = 0; i < L.length; i++) { var l = L[i];
@@ -774,6 +778,38 @@ function splitDigits(p, im, expect) {
   }
   var out = groups.map(function (g) { return makeDigit(g.pix || [].concat.apply([], g.cs.map(function (c) { return c.pts; })), g); });
   if (groups.forcedSplit) out.forced = true;
+  // 정답 맞춰보기: 붙여 쓴 긴 수를 정답 자릿수만큼 여러 방법으로 잘라 보고, 자리마다 정답 숫자일 확률이 가장 높은 자르기를 찾음
+  var allPix = [].concat.apply([], groups.map(function (g) { return g.pix || [].concat.apply([], g.cs.map(function (c) { return c.pts; })); })), vcache = {};
+  allPix.sort(function (a, b) { return a % w - b % w; });
+  out.verify = function (cs, net) { if (vcache[cs] !== undefined) return vcache[cs]; return (vcache[cs] = verify0(cs, net)); };
+  function verify0(cs, net) {
+    var L = cs.length; if (L < 2 || L > 14 || !allPix.length || root.G12NOVERIFY) return null;
+    var X0 = 1e9, X1 = -1, Y0 = 1e9, Y1 = -1; allPix.forEach(function (q) { var x = q % w, y = (q / w) | 0; if (x < X0) X0 = x; if (x > X1) X1 = x; if (y < Y0) Y0 = y; if (y > Y1) Y1 = y; });
+    var W2 = X1 - X0 + 1, avg = W2 / L, bh = Y1 - Y0 + 1; if (avg < bh * 0.25 || avg > bh * 1.6) return null; // 너비가 자릿수와 너무 안 맞으면 맞춰보지 않음
+    var col = new Float32Array(W2 + 1); allPix.forEach(function (q) { col[q % w - X0] += im.ink[q] || 1; });
+    // 자를 후보: 잉크가 가장 적은 세로줄(주변보다 낮은 곳)과 빈 틈의 양 끝만
+    var rs = Math.max(1, Math.round(avg * 0.08)), sm = new Float32Array(W2 + 1), C = [0];
+    for (var x = 0; x <= W2; x++) { var su = 0, m0 = 0; for (var d = -rs; d <= rs; d++) { var xx = x + d; if (xx >= 0 && xx <= W2) { su += col[xx]; m0++; } } sm[x] = su / m0; }
+    var rw = Math.max(1, Math.round(avg * 0.22));
+    for (var x1 = 1; x1 < W2; x1++) { var isMin = true; for (var d1 = -rw; d1 <= rw && isMin; d1++) { var x2 = x1 + d1; if (x2 >= 0 && x2 <= W2 && (sm[x2] < sm[x1] || (sm[x2] === sm[x1] && x2 < x1 && col[x1] > 0))) isMin = false; }
+      if (col[x1] === 0 && (col[x1 - 1] > 0 || col[x1 + 1] > 0)) isMin = true;
+      if (isMin && x1 - C[C.length - 1] >= Math.max(2, avg * 0.15)) C.push(x1); }
+    var gs = avg / 3; for (var gx = gs; gx < W2 - 1; gx += gs) { var gr = Math.round(gx); if (C.every(function (c0) { return Math.abs(c0 - gr) >= avg * 0.15; })) C.push(gr); }
+    C.sort(function (a, b) { return a - b; }); C.push(W2 + 1); if (C.length > L * 6 + 2) return null;
+    var memo = {}, n = C.length;
+    var xs = allPix.map(function (q) { return q % w; }); function lb(v) { var lo = 0, hi = xs.length; while (lo < hi) { var m = (lo + hi) >> 1; if (xs[m] < v) lo = m + 1; else hi = m; } return lo; }
+    function piece(i, j) { var k = i + ',' + j; if (memo[k] !== undefined) return memo[k]; var a = C[i] + X0, b = C[j] + X0, P = allPix.slice(lb(a), lb(b));
+      if (P.length < allPix.length * 0.03) return (memo[k] = null); var bb = bbox(P); if (bb.y1 - bb.y0 + 1 < bh * 0.35) return (memo[k] = null);
+      return (memo[k] = net(makeDigit(P, bb).x28)); }
+    // dp[k][j]: 앞에서 k자리를 C[j]까지 썼을 때 가장 좋은 로그 확률
+    var NEG = -1e9, dp = [], bk = []; for (var k = 0; k <= L; k++) { dp.push(new Float64Array(n).fill(NEG)); bk.push(new Int32Array(n).fill(-1)); } dp[0][0] = 0;
+    for (var k2 = 0; k2 < L; k2++) for (var i = 0; i < n; i++) { if (dp[k2][i] <= NEG / 2) continue;
+      for (var j = i + 1; j < n; j++) { var wd = C[j] - C[i]; if (wd < avg * 0.45) continue; if (wd > avg * 1.7) break; var pr = piece(i, j); if (!pr) continue;
+        var v = dp[k2][i] + Math.log(pr[+cs[k2]] + 1e-6) - 0.002 * (j < n - 1 ? col[C[j]] : 0); if (v > dp[k2 + 1][j]) { dp[k2 + 1][j] = v; bk[k2 + 1][j] = i; } } }
+    if (dp[L][n - 1] <= NEG / 2) return null;
+    var ps = [], jj = n - 1; for (var k3 = L; k3 > 0; k3--) { var ii = bk[k3][jj]; ps.unshift(piece(ii, jj)[+cs[k3 - 1]]); jj = ii; }
+    return { pmin: Math.min.apply(null, ps), pmean: ps.reduce(function (a, v) { return a + v; }, 0) / L };
+  }
   out.minus = hasMinus;
   if (expect === 2) {
     var all = [].concat.apply([], cc.map(function (c) { return c.pts; }));
@@ -825,7 +861,8 @@ function ansVariants(correct) { // 소수 답(주산 2·1급 등): 소수점은 
 function judgeCell(digits, net, correct) { // 부호가 정답과 다르면(마이너스 빠짐 등) '맞음'으로 단정하지 않음
   var vs = ansVariants(correct), r = null;
   if (vs.length === 1) r = judgeCell0(digits, net, correct);
-  else { var rs = vs.map(function (v) { return judgeCell0(digits, net, correct, v); });
+  else { var nd = digits ? digits.length : 0, vbest = vs.slice().sort(function (a, b) { return Math.abs(a.length - nd) - Math.abs(b.length - nd); })[0];
+    var rs = vs.map(function (v) { judgeCell0.noVerify = v !== vbest; var o = judgeCell0(digits, net, correct, v); judgeCell0.noVerify = false; return o; });
     for (var i = 0; i < rs.length && !r; i++) if (rs[i].state === 'right') r = rs[i];
     for (var j = 0; j < vs.length && !r; j++) if (digits && vs[j].length === digits.length) r = rs[j];
     if (!r) r = rs[0]; if (r.state === 'right') r.read = String(correct); }
@@ -854,6 +891,7 @@ function judgeCell0(digits, net, correct, csv) {
   // 맞음: 자리마다 정답 숫자일 확률이 충분함
   var NV = root.G12 && root.G12.level === 'normal'; // 보통: 노랑을 줄이고 초록·빨강으로 더 나눔 / 안전: 틀림을 아주 확실할 때만
   if (okBest && okBest.pmin > (NV ? 0.3 : 0.5) && okBest.pmean > (NV ? 0.55 : 0.7)) return { state: 'right', read: cs, conf: okBest.pmean };
+  if (digits.verify && L >= 3 && !judgeCell0.noVerify) { var vf = digits.verify(cs, net); if (vf && vf.pmin > (NV ? 0.45 : 0.6) && vf.pmean > (NV ? 0.75 : 0.85)) return { state: 'right', read: cs, conf: vf.pmean, verified: true }; }
   // 틀림: 자릿수가 같고, 다른 자리 숫자를 '확실히' 다른 숫자로 읽었을 때만
   var w = bestL && bestL.read !== cs ? bestL : null;
   if (w && !w.forced) {
@@ -887,7 +925,7 @@ function cellPatch(gray, H, cx0, cy0, cx1, cy1) {
   var p = warpPatch(gray, H, X0, Y0, X1, Y1, PW, PH);
   var bg = percentile(p.d, 0.8), dk = percentile(p.d, 0.01), con = bg - dk, thr = Math.max(25, con * 0.3);
   var dark = new Uint8Array(PW * PH); for (var i = 0; i < dark.length; i++) dark[i] = bg - p.d[i] > thr ? 1 : 0;
-  function bgRow(y) { var r = Array.prototype.slice.call(p.d.subarray(y * PW, y * PW + PW)).sort(function (u, v) { return u - v; }); return r[Math.floor(PW * 0.8)]; }
+  function bgRow(y) { var r = p.d.slice(y * PW, y * PW + PW).sort(); return r[Math.floor(PW * 0.8)]; }
   function rowF(y, xa, xb) { var n = 0; for (var x = xa; x < xb; x++) n += dark[y * PW + x]; return n / (xb - xa); }
   function colF(x, ya, yb) { var n = 0; for (var y = ya; y < yb; y++) n += dark[y * PW + x]; return n / (yb - ya); }
   function findLine(f, exp, rad, lo, hi) { var best = exp, bv = 0.45; for (var k = Math.max(lo, exp - rad); k <= Math.min(hi, exp + rad); k++) { var v = f(k); if (v > bv) { bv = v; best = k; } } return best; }
@@ -895,7 +933,7 @@ function cellPatch(gray, H, cx0, cy0, cx1, cy1) {
   var top, bot;
   if (WIDE()) { // 줄선 위치는 gradePage에서 대략 맞춤 → 여기서 칸 안 프로필(열의 65% 이상 어두운 줄)로 다듬음
     var bgp = percentile(p.d, 0.85), prf = new Float32Array(PH);
-    for (var yq = 0; yq < PH; yq++) { var rr = Array.prototype.slice.call(p.d.subarray(yq * PW + xa + 20, yq * PW + xb)).sort(function (u, v) { return u - v; }); prf[yq] = bgp - rr[Math.floor(rr.length * 0.35)]; }
+    for (var yq = 0; yq < PH; yq++) { var rr = p.d.slice(yq * PW + xa + 20, yq * PW + xb).sort(); prf[yq] = bgp - rr[Math.floor(rr.length * 0.35)]; }
     var refine = function (e) { var r = Math.round(0.2 * (cy1 - cy0) * sy), b = e, bv = -1e9; for (var k = Math.max(0, e - r); k <= Math.min(PH - 1, e + r); k++) { var v = prf[k] - 0.15 * Math.abs(k - e); if (v > bv) { bv = v; b = k; } } return bv > 5 ? b : e; };
     top = refine(Math.round(my * sy)); bot = refine(Math.round((my + cy1 - cy0) * sy));
   } else {
