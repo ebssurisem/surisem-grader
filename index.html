@@ -23,11 +23,12 @@ button:disabled{opacity:.4}
 .chip{font-size:13px;padding:4px 8px;border-radius:20px;background:#efe7e1;color:var(--muted)}
 .chip.on{background:#dff2ea;color:#0f6e56}
 #camView{position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column}
-#camView .ctop{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px}
+#camView .ctop{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px}
 #camView .ctop button{padding:9px 11px;font-size:15px;white-space:nowrap}
 #camView .cmid{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
 #frame{position:relative}
 #frame video,#frame canvas{position:absolute;inset:0;width:100%;height:100%}
+#sheet{position:fixed;inset:0;z-index:1100;background:#fff;display:flex;flex-direction:column}#sheet .sh{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid #e5d9cf;background:#fbf7f3;flex-wrap:wrap}#sheet .sh b{flex:1;font-size:16px;color:#3a2a20;min-width:120px}#sheet .sh button{font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid #c9b9ad;background:#fff;color:#5a3a2a}#sheet .sh button.on{background:#7a5340;color:#fff}#sheet .sb{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:6px}#sheet svg{width:100%;height:auto;display:block}
 #pickHelp{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(15,23,42,.45)}
 #pickHelp .card{background:#fff;border-radius:16px;padding:16px;box-shadow:0 6px 24px rgba(0,0,0,.35);text-align:center;width:100%;max-width:520px;max-height:100%;overflow-y:auto}
 #pickHelp .hd{display:flex;align-items:center;gap:8px;margin-bottom:10px}#pickHelp .hd b{flex:1;font-size:17px;color:#3a2a20;text-align:left}
@@ -111,6 +112,7 @@ input[type=text]{font:inherit;font-size:16px;padding:10px;border-radius:10px;bor
     <div class="help" style="flex:1 1 100%;margin:0 2px;text-align:center">교재와 급수만 고르면 회차는 카메라가 알아서 찾아요</div>
     <button class="big" id="pickBtn" style="flex:1 1 100%;width:100%">📚 회차까지 직접 골라서 채점</button>
     <button id="photoBtn" style="flex:1 1 100%;width:100%">🖼 사진 고르기</button>
+    <button id="sheetBtn" style="flex:1 1 100%;width:100%">📄 답안지 보기 (채점 없이 정답만)</button>
     <input type="file" id="file" accept="image/*" multiple class="hide">
     <input type="file" id="fileB" accept="image/*" multiple class="hide">
   </div>
@@ -128,9 +130,9 @@ input[type=text]{font:inherit;font-size:16px;padding:10px;border-radius:10px;bor
     <div id="vbox"><img id="vimg" alt="채점 결과 사진"></div>
     <div class="vbot"><button id="vPrev">◀ 이전</button><button id="vNext">다음 ▶</button></div>
   </div>
-  <div id="pickHelp" class="hide"></div>
+  <div id="pickHelp" class="hide"></div><div id="sheet" class="hide"></div>
   <div id="camView" class="hide">
-    <div class="ctop"><button id="camRound" class="main">1회 ▾</button><button id="autoShot">자동 촬영 켜짐</button><span style="flex:1"></span><button id="multiDone" class="main hide">다 찍었어요 (0)</button><button id="camClose">닫기</button></div>
+    <div class="ctop"><button id="camRound" class="main">1회 ▾</button><button id="autoShot">자동 촬영 켜짐</button><button id="viewOnly">정답만 보기</button><span style="flex:1"></span><button id="multiDone" class="main hide">다 찍었어요 (0)</button><button id="camClose">닫기</button></div>
     <div class="cmid" id="cmid"><div id="frame"><video id="vid" playsinline muted></video><canvas id="ovL"></canvas><div id="shotOv" class="hide"></div></div></div>
     <div id="camMsg">교재 한 쪽이 화면에 다 들어오게 비춰 주세요</div>
     <div class="cbot"><button id="shutter" disabled>채점</button></div>
@@ -1157,7 +1159,7 @@ function seriesOfShelf(sh){ var k = (SHELF[sh] || {}).kind; for (var i = 0; i < 
 // 카메라를 켜고 5초 안에 찍히지 않으면 창: 재시도 / 교재 선택하기
 var PK = { step: null, series: null, shelf: null, sec: null };
 setInterval(function(){ if (!state.live || state.frozen || $('camView').classList.contains('hide')) return;
-  if (PK.step || (state.multi && AUTO.needMove)) return;
+  if (PK.step || state.viewOnly || (state.multi && AUTO.needMove)) return;
   if (Date.now() - (state.liveStart || Date.now()) > 5000) showPickHelp(); }, 500);
 function pickOpen(){ return PK.step && PK.step !== 'ask'; } // 고르는 중에는 자동 촬영을 잠시 멈춤
 function hidePickHelp(){ var p = $('pickHelp'); if (p) { p.className = 'hide'; p.innerHTML = ''; } PK.step = null; }
@@ -1187,21 +1189,21 @@ function renderPick(){
     return;
   }
   if (PK.step === 'series') {
-    head('어떤 교재인가요?', camOpenNow() ? function(){ PK.step = 'ask'; renderPick(); } : null);
+    head(PK.view ? '답안지 보기 · 어떤 교재인가요?' : '어떤 교재인가요?', camOpenNow() ? function(){ PK.step = 'ask'; renderPick(); } : null);
     var rc = recentShelves().filter(function(x){ return SHELF[x]; }).slice(0, 3);
     if (rc.length) { var rh = document.createElement('div'); rh.className = 't'; rh.style.cssText = 'text-align:left;font-weight:700;margin:2px 0 6px'; rh.textContent = '최근에 쓴 교재'; card.appendChild(rh);
-      var gr = grid(); rc.forEach(function(x){ gr.appendChild(pkBtn(x, function(){ useShelf(x); camGo(x + ' 안에서 회차 찾는 중…'); }, x === curShelf() && state.shelfKeys ? 'on' : '')); });
+      var gr = grid(); rc.forEach(function(x){ gr.appendChild(pkBtn(x, function(){ if (PK.view) { PK.shelf = x; PK.sec = null; PK.step = 'round'; renderPick(); return; } useShelf(x); camGo(x + ' 안에서 회차 찾는 중…'); }, x === curShelf() && state.shelfKeys ? 'on' : '')); });
       var rh2 = document.createElement('div'); rh2.className = 't'; rh2.style.cssText = 'text-align:left;font-weight:700;margin:12px 0 6px'; rh2.textContent = '교재 종류'; card.appendChild(rh2); }
     var g = grid('s');
     SERIES.forEach(function(se){ var n = seriesShelves(se.kind).length;
       g.appendChild(pkBtn(se.n + (n ? '' : '<small>준비 중</small>'), function(){ PK.series = se; PK.step = 'level'; renderPick(); }, '', !n)); });
-    card.appendChild(pkBtn('모든 교재에서 자동으로 찾기 (느려요)', function(){ state.auto = true; state.autoBook = true; state.shelfKeys = null; state.bookOk = false; chip(); camGo(); }, 'ghost'));
+    if (!PK.view) card.appendChild(pkBtn('모든 교재에서 자동으로 찾기 (느려요)', function(){ state.auto = true; state.autoBook = true; state.shelfKeys = null; state.bookOk = false; chip(); camGo(); }, 'ghost'));
     return;
   }
   if (PK.step === 'level') {
     var se = PK.series; head(se.n + ' · ' + (se.kind === 'step' ? '단계' : '급수') + ' 고르기', function(){ PK.step = 'series'; renderPick(); });
     var g2 = grid();
-    seriesShelves(se.kind).forEach(function(sh){ g2.appendChild(pkBtn(shelfShort(sh), function(){ useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); }, sh === curShelf() ? 'on' : '')); });
+    seriesShelves(se.kind).forEach(function(sh){ g2.appendChild(pkBtn(shelfShort(sh), function(){ if (PK.view) { PK.shelf = sh; PK.sec = null; PK.step = 'round'; renderPick(); return; } useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); }, sh === curShelf() ? 'on' : '')); });
     return;
   }
   if (PK.step === 'round') {
@@ -1215,9 +1217,13 @@ function renderPick(){
     var g3 = grid();
     items.filter(function(it){ return it.sec === PK.sec; }).sort(function(a, b){ return (a.k[0] === 'U') - (b.k[0] === 'U') || rnum(a.k) - rnum(b.k) || (a.bk < b.bk ? -1 : 1); })
       .forEach(function(it){ g3.appendChild(pkBtn(itemLabel(it.bk, it.k), function(){
+        if (PK.view) { hidePickHelp(); showSheet(it.bk, it.k); return; }
         setBook(it.bk, true); setRound(it.k); state.auto = false; state.autoBook = false; state.shelfKeys = null; state.bookOk = true; addRecent(sh); chip();
         $('camRound').textContent = label() + ' ▾'; camGo(label() + ' · 그대로 비춰 주세요'); }, it.bk === state.book && it.k === state.round ? 'on' : '')); });
-    card.appendChild(pkBtn('회차는 자동으로 찾기 (' + sh + ' 안에서)', function(){ useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); }, 'ghost'));
+    var mv = document.createElement('div'); mv.className = 'tabs'; mv.style.marginTop = '10px'; card.appendChild(mv);
+    mv.appendChild(pkBtn('고르면 채점하기', function(){ PK.view = false; renderPick(); }, PK.view ? '' : 'on'));
+    mv.appendChild(pkBtn('고르면 답안지 보기', function(){ PK.view = true; renderPick(); }, PK.view ? 'on' : ''));
+    if (!PK.view) card.appendChild(pkBtn('회차는 자동으로 찾기 (' + sh + ' 안에서)', function(){ useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); }, 'ghost'));
   }
 }
 function buildRounds(){
@@ -1358,7 +1364,75 @@ function apply(res){
   return true;
 }
 // ---------- 실시간 카메라 ----------
-$('liveBtn').onclick = function(){ state.multi = false; grid.classList.add('hide'); PK.step = 'series'; renderPick(); }; // 교재 → 급수만 고르면 카메라가 회차를 찾음
+$('liveBtn').onclick = function(){ state.multi = false; state.viewOnly = false; vOnlyUI(); grid.classList.add('hide'); PK.view = false; PK.step = 'series'; renderPick(); };
+$('sheetBtn').onclick = function(){ PK.view = true; PK.step = 'series'; renderPick(); };
+$('viewOnly').onclick = function(){ state.viewOnly = !state.viewOnly; vOnlyUI(); camRestart(); camMsg(state.viewOnly ? '정답만 보기 · 찍지 않고 화면에 정답만 띄워요' : '채점 모드 · 그대로 들고 있으면 찍어요'); };
+function vOnlyUI(){ var b = $('viewOnly'); if (!b) return; b.className = state.viewOnly ? 'main' : ''; b.textContent = state.viewOnly ? '정답만 보기 켜짐' : '정답만 보기'; }
+// ---------- 답안지 보기: 그 쪽의 문제 자리 그대로 정답을 그림 ----------
+var SH = { bk: null, k: null, prob: true };
+function fmtN(v){ var s = String(v); return /^-?\d{5,}$/.test(s) ? s.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : s; }
+function opOf(pr, a){ var x = pr[0], y = pr[1]; if (x * y === a) return '×'; if (y && Math.abs(x / y - a) < 1e-9) return '÷'; if (x + y === a) return '+'; if (x - y === a) return '−'; return '×'; }
+function sheetSVG(bk, k){
+  var B = BOOKS[bk], T = B.T, R = B.r[k], A = R.a, P = R.p || [], el = [], X0 = 1e9, Y0 = 1e9, X1 = -1e9, Y1 = -1e9;
+  function box(x0, y0, x1, y1){ X0 = Math.min(X0, x0); Y0 = Math.min(Y0, y0); X1 = Math.max(X1, x1); Y1 = Math.max(Y1, y1); }
+  function esc(t){ return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  function txt(x, y, t, sz, col, anc, wt){ el.push('<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" font-size="' + sz.toFixed(1) + '" fill="' + col + '" text-anchor="' + (anc || 'middle') + '" font-weight="' + (wt || 400) + '" dominant-baseline="middle">' + esc(t) + '</text>'); }
+  function fit(t, w, h){ return Math.max(5, Math.min(h * 0.62, w / Math.max(1, String(t).length * 0.62))); }
+  var qi = 0;
+  if (T.type === 'mul') {
+    var rh = T.rowH || 20, y0 = 0, W9 = T.ansX ? T.ansX[1] : 380;
+    for (var r = 0; r < (T.rows || A.length); r++) { var yy = y0 + r * rh + rh / 2, pr = P[r] || [];
+      box(0, y0 + r * rh, W9, y0 + (r + 1) * rh);
+      el.push('<rect x="0" y="' + (y0 + r * rh) + '" width="' + W9 + '" height="' + rh + '" fill="none" stroke="#ddd"/>');
+      txt(8, yy, (r + 1) + '.', rh * 0.45, '#999', 'start');
+      if (SH.prob && pr.length) txt((T.ansX ? T.ansX[0] : 200) - 6, yy, fmtN(pr[0]) + ' ' + opOf(pr, A[r]) + ' ' + fmtN(pr[1]) + ' =', rh * 0.5, '#666', 'end');
+      txt(((T.ansX ? T.ansX[0] + T.ansX[1] : 400)) / 2, yy, fmtN(A[r]), rh * 0.62, '#c0392b', 'middle', 800); }
+    qi = A.length;
+  } else if (T.type !== 'vlist') {
+    var nb = T.barY.length;
+    for (var b = 0; b < nb; b++) {
+      var by = T.barY[b], bx = (T.barXs ? T.barXs[b] : 0), bw = T.barWs ? T.barWs[b] : T.barW, nc = T.ncols ? T.ncols[b] : T.colX.length - 1;
+      if (!nc) continue;
+      el.push('<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + T.barH + '" fill="#efe6dd"/>'); box(bx, by, bx + bw, by + T.barH);
+      var rows = (T.rowsB && T.rowsB[b]) || T.rows || 0, dt = by + T.digTop, db = by + T.digBot, rh2 = rows ? (db - dt) / rows : 0;
+      var ay0 = T.ansY[b][0], ay1 = T.ansY[b][1];
+      for (var c = 0; c < nc; c++) {
+        var x0 = T.colX[c], x1 = T.colX[c + 1], cw = x1 - x0, cx = (x0 + x1) / 2;
+        txt(cx, by + T.barH / 2, qi + 1, T.barH * 0.55, '#7a5340', 'middle', 700);
+        var col = P[qi] || [];
+        if (SH.prob && rows && Array.isArray(col)) for (var r2 = 0; r2 < Math.min(rows, col.length); r2++) { var v = col[r2]; if (v === null || v === undefined) continue; txt(x1 - cw * 0.12, dt + rh2 * (r2 + 0.5), fmtN(v), fit(fmtN(v), cw * 0.8, rh2), '#777', 'end'); }
+        el.push('<rect x="' + x0 + '" y="' + ay0 + '" width="' + cw + '" height="' + (ay1 - ay0) + '" fill="#fff5f3" stroke="#e8b4aa"/>');
+        if (A[qi] !== undefined) txt(cx, (ay0 + ay1) / 2, fmtN(A[qi]), fit(fmtN(A[qi]), cw * 0.92, ay1 - ay0), '#c0392b', 'middle', 800);
+        box(x0, Math.min(by, ay0), x1, ay1); qi++;
+      }
+      el.push('<line x1="' + T.colX[0] + '" y1="' + by + '" x2="' + T.colX[0] + '" y2="' + ay1 + '" stroke="#ccc"/>');
+    }
+  }
+  if (T.vbars) T.vbars.forEach(function(v){ el.push('<rect x="' + v[0] + '" y="' + v[1] + '" width="' + (v[2] - v[0]) + '" height="' + (v[3] - v[1]) + '" fill="#ece6f2"/>'); box(v[0], v[1], v[2], v[3]); });
+  (T.list || []).forEach(function(L, li){
+    var a = A[qi], pr = P[qi] || [], h = L[3] - L[2], cy = (L[2] + L[3]) / 2, lp = T.lp && T.lp[li];
+    el.push('<rect x="' + L[0] + '" y="' + L[2] + '" width="' + (L[1] - L[0]) + '" height="' + h + '" fill="#fff5f3" stroke="#e8b4aa"/>');
+    if (SH.prob && pr.length === 2) { var tx = lp ? lp[0] - (lp[1] - lp[0]) * 0.2 : L[0] - 140; txt(L[0] - 4, cy, fmtN(pr[0]) + ' ' + opOf(pr, a) + ' ' + fmtN(pr[1]) + ' =', h * 0.5, '#777', 'end'); box(Math.min(tx, L[0] - 150), L[2], L[1], L[3]); }
+    if (a !== undefined) txt((L[0] + L[1]) / 2, cy, fmtN(a), fit(fmtN(a), (L[1] - L[0]) * 0.92, h), '#c0392b', 'middle', 800);
+    box(L[0], L[2], L[1], L[3]); qi++;
+  });
+  var m = 8; return '<svg viewBox="' + (X0 - m) + ' ' + (Y0 - m) + ' ' + (X1 - X0 + 2 * m) + ' ' + (Y1 - Y0 + 2 * m) + '" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,Apple SD Gothic Neo,Malgun Gothic,sans-serif">' + el.join('') + '</svg>';
+}
+function sheetItems(bk, k0){ var sh = shelfOf(bk).shelf, sec = secOf(bk, k0), out = [];
+  (SHELF[sh] ? SHELF[sh].books : [bk]).forEach(function(b){ BOOKS[b].order.forEach(function(k){ if (secOf(b, k) === sec) out.push({ bk: b, k: k }); }); });
+  return out.sort(function(a, b){ return rnum(a.k) - rnum(b.k) || (a.bk < b.bk ? -1 : 1); }); }
+function showSheet(bk, k){
+  SH.bk = bk; SH.k = k; var el = $('sheet'); el.className = ''; addRecent(shelfOf(bk).shelf);
+  var its = sheetItems(bk, k), ix = 0; its.forEach(function(it, i){ if (it.bk === bk && it.k === k) ix = i; });
+  var nm = BOOKS[bk].name.replace(/^통합 /, '통합 ') + ' · ' + itemLabel(bk, k);
+  el.innerHTML = '<div class="sh"><button id="shBack">← 목록</button><b>' + nm + ' 정답</b><button id="shPrev"' + (ix ? '' : ' disabled') + '>◀</button><button id="shNext"' + (ix < its.length - 1 ? '' : ' disabled') + '>▶</button><button id="shProb" class="' + (SH.prob ? 'on' : '') + '">문제 함께</button><button id="shClose">닫기</button></div><div class="sb">' + sheetSVG(bk, k) + '</div>';
+  $('shClose').onclick = function(){ el.className = 'hide'; el.innerHTML = ''; };
+  $('shBack').onclick = function(){ el.className = 'hide'; el.innerHTML = ''; PK.view = true; PK.shelf = shelfOf(bk).shelf; PK.sec = secOf(bk, k); PK.step = 'round'; renderPick(); };
+  $('shProb').onclick = function(){ SH.prob = !SH.prob; showSheet(bk, k); };
+  $('shPrev').onclick = function(){ if (ix) showSheet(its[ix - 1].bk, its[ix - 1].k); };
+  $('shNext').onclick = function(){ if (ix < its.length - 1) showSheet(its[ix + 1].bk, its[ix + 1].k); };
+}
+window.showSheet = showSheet; // 교재 → 급수만 고르면 카메라가 회차를 찾음
 $('pickBtn').onclick = function(){ state.pickCam = !window.G12_ARTIFACT; GSER = null; buildGridB(); showShelves(); grid.classList.remove('hide'); grid.scrollIntoView({ block: 'start' }); };
 var ovL = $('ovL');
 function startLive(){
@@ -1422,7 +1496,7 @@ document.addEventListener('click', function(ev){ if (ev.target && ev.target.clos
 function autoCheck(res, w){
   var q = res.cells[0].quad, r = res.cells[res.cells.length - 1].quad, pos = [q[0][0], q[0][1], r[2][0], r[2][1]];
   var now = Date.now(); AUTO.hist.push({ t: now, s: res.sharp, p: pos }); AUTO.hist = AUTO.hist.filter(function(h){ return now - h.t < 6000; }).slice(-8); // 휴대폰이 느려도(한 장 1초 넘게) 모이도록
-  if (pickOpen()) return; // 교재를 고르는 동안은 찍지 않음
+  if (pickOpen() || state.viewOnly) return; // 교재를 고르는 동안·정답만 보기 중에는 찍지 않음
   if (!AUTO.on) { camMsg(rname(res.round) + ' 정답 · 아래 버튼을 누르면 채점해요'); return; }
   var n = AUTO.hist.length, best = Math.max.apply(null, AUTO.hist.map(function(h){ return h.s; }));
   var still = n >= 3 && AUTO.hist.slice(-3).every(function(h, i, arr){ if (!i) return true; var a = arr[i - 1].p; return Math.abs(h.p[0]-a[0]) + Math.abs(h.p[1]-a[1]) + Math.abs(h.p[2]-a[2]) + Math.abs(h.p[3]-a[3]) < w * 0.025; });
