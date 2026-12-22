@@ -111,8 +111,9 @@ input[type=text]{font:inherit;font-size:16px;padding:10px;border-radius:10px;bor
   </div>
   <div id="note" class="hide" style="background:#fff4d6;color:#633806;border-radius:10px;padding:10px 12px;margin:6px 0;font-size:15px"></div>
   <div class="bar">
+    <button class="main big hide" id="quickBtn" style="flex:1 1 100%;width:100%;font-size:21px;padding:16px;background:#1d9e75;border-color:#1d9e75">📷 바로 채점</button>
     <button class="main big" id="liveBtn" style="flex:1 1 100%;width:100%;font-size:22px;padding:18px">📷 자동으로 찾아 채점</button>
-    <div class="help" style="flex:1 1 100%;margin:0 2px;text-align:center">교재와 급수만 고르면 회차는 카메라가 알아서 찾아요</div>
+    <div class="help" id="liveHelp" style="flex:1 1 100%;margin:0 2px;text-align:center">교재와 급수만 고르면 회차는 카메라가 알아서 찾아요</div>
     <button class="big" id="pickBtn" style="flex:1 1 100%;width:100%">📚 회차까지 직접 골라서 채점</button>
     <button id="photoBtn" style="flex:1 1 100%;width:100%">🖼 사진 고르기</button>
     <button id="sheetBtn" style="flex:1 1 100%;width:100%">📄 답안지 보기 (채점 없이 정답만)</button>
@@ -1256,7 +1257,13 @@ function curShelf(){ return shelfOf(state.book).shelf; }
 // 최근에 쓴 교재(책장) — 못 찾을 때 한 번에 고르도록
 function recentShelves(){ try { return JSON.parse(localStorage.getItem('g12recent') || '[]'); } catch(e) { return []; } }
 function addRecent(sh){ if (!sh || !SHELF[sh]) return; var r = recentShelves().filter(function(x){ return x !== sh && SHELF[x]; }); r.unshift(sh); try { localStorage.setItem('g12recent', JSON.stringify(r.slice(0, 4))); } catch(e) {} }
-function useShelf(sh){ state.bookOk = true; setBook(SHELF[sh].books[0]); state.sec = null; state.auto = true; state.autoBook = true; state.shelfKeys = SHELF[sh].books.slice(); addRecent(sh); chip(); }
+function useShelf(sh){ state.bookOk = true; setBook(SHELF[sh].books[0]); state.sec = null; state.auto = true; state.autoBook = true; state.shelfKeys = SHELF[sh].books.slice(); addRecent(sh); chip(); updQuick(); }
+// 첫 화면: 지난번에 고른 교재가 있으면 '그 교재로 바로 채점'(카메라 바로 켜짐)과 '교재 골라서 채점'을 나눠 보여 줌
+function quickShelf(){ if (state.shelfKeys && SHELF[curShelf()]) return curShelf(); var r = recentShelves().filter(function(x){ return SHELF[x]; }); return r[0] || null; }
+function updQuick(){ var q = $('quickBtn'); if (!q || window.G12_ARTIFACT) return; var sh = quickShelf();
+  if (!sh) { q.classList.add('hide'); $('liveBtn').textContent = '📷 자동으로 찾아 채점'; $('liveHelp').textContent = '교재와 급수만 고르면 회차는 카메라가 알아서 찾아요'; return; }
+  q.classList.remove('hide'); q.innerHTML = '📷 ' + sh + ' 바로 채점'; $('liveBtn').textContent = '📚 다른 교재 골라서 자동 채점'; $('liveHelp').textContent = '초록 버튼: 카메라가 바로 켜지고 회차는 알아서 찾아요'; }
+
 function openBookPick(){ hidePickHelp(); closeCam(); grid.classList.remove('hide'); showShelves(); $('snapBtn').classList.remove('hide'); $('snapBtn').textContent = '카메라로 돌아가기'; window.scrollTo(0, 0); }
 function hidePickHelp(){ var p = $('pickHelp'); if (p) p.className = 'hide'; }
 // 교재 종류(시리즈) → 급수·단계(책장) → 회차
@@ -1472,6 +1479,8 @@ function apply(res){
   return true;
 }
 // ---------- 실시간 카메라 ----------
+$('quickBtn').onclick = function(){ var sh = quickShelf(); if (!sh) return $('liveBtn').onclick(); state.multi = false; state.viewOnly = false; vOnlyUI(); grid.classList.add('hide'); useShelf(sh); camGo(sh + ' 안에서 회차 찾는 중…'); };
+setTimeout(updQuick, 0);
 $('liveBtn').onclick = function(){ state.multi = false; state.viewOnly = false; vOnlyUI(); grid.classList.add('hide'); PK.view = false; PK.step = 'series'; renderPick(); };
 $('sheetBtn').onclick = function(){ PK.view = true; PK.step = 'series'; renderPick(); };
 $('viewOnly').onclick = function(){ state.viewOnly = !state.viewOnly; vOnlyUI(); camRestart(); camMsg(state.viewOnly ? '정답만 보기 · 찍지 않고 화면에 정답만 띄워요' : '채점 모드 · 그대로 들고 있으면 찍어요'); };
